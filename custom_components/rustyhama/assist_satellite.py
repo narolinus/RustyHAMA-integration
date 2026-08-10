@@ -1,4 +1,4 @@
-"""Real Assist satellite backed by an Android RustyHAMA device."""
+"""Real Assist satellite backed by a RustyHAMA device."""
 
 from __future__ import annotations
 
@@ -33,7 +33,7 @@ _LOGGER = logging.getLogger(__name__)
 
 
 class RustyAssistSatellite(RustyEntity, AssistSatelliteEntity):
-    """Stream Android microphone audio through a Home Assistant pipeline."""
+    """Stream device microphone audio through a Home Assistant pipeline."""
 
     _attr_name = "Assist satellite"
     _attr_supported_features = (
@@ -90,7 +90,7 @@ class RustyAssistSatellite(RustyEntity, AssistSatelliteEntity):
         end_stage: PipelineStage,
         payload: dict[str, Any],
     ) -> None:
-        """Run a pipeline and always release Android from processing state."""
+        """Run a pipeline and always release the device from processing state."""
         try:
             selected = self._selected_wake_word()
             if start_stage is PipelineStage.WAKE_WORD and selected:
@@ -189,7 +189,7 @@ class RustyAssistSatellite(RustyEntity, AssistSatelliteEntity):
         timed_iterator = timed_audio().__aiter__()
         result = await engine.async_process_audio_stream(timed_iterator, wake_word_id)
         if result is None:
-            # A closed/lost detector stream must release Android so it can open a
+            # A closed/lost detector stream must release the device so it can open a
             # fresh wake-word session. Without terminal events the device remains
             # attached to this dead stream forever and never recognizes again.
             await self._async_forward_event(
@@ -234,7 +234,7 @@ class RustyAssistSatellite(RustyEntity, AssistSatelliteEntity):
 
     @callback
     def on_pipeline_event(self, event: PipelineEvent) -> None:
-        """Forward state, transcript, and TTS media events to Android."""
+        """Forward state, transcript, and TTS media events to the device."""
         event_type = getattr(event.type, "value", str(event.type))
         self.hass.async_create_task(
             self._async_forward_event(event_type, event.data or {})

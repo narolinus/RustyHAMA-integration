@@ -94,6 +94,33 @@ def token_hash(value: str) -> str:
     return sha256(value.encode()).hexdigest()
 
 
+SUPPORTED_CLIENT_PLATFORMS = frozenset({"android", "linux"})
+
+
+def normalized_client_capabilities(payload: dict[str, Any]) -> dict[str, Any]:
+    """Return trusted, platform-neutral metadata from a paired client."""
+    capabilities = dict(payload.get("capabilities") or {})
+    platform = str(
+        payload.get("platform") or capabilities.get("platform") or "android"
+    ).lower()
+    if platform not in SUPPORTED_CLIENT_PLATFORMS:
+        raise ValueError("unsupported_client_platform")
+    capabilities["platform"] = platform
+    for key in ("model", "os_version", "architecture"):
+        if value := payload.get(key):
+            capabilities[key] = str(value)
+    if value := payload.get("app_version"):
+        capabilities["client_version"] = str(value)
+    return capabilities
+
+
+def client_model(capabilities: dict[str, Any]) -> str:
+    """Return a useful registry model without assuming Android."""
+    if model := capabilities.get("model"):
+        return str(model)
+    return "Linux device" if capabilities.get("platform") == "linux" else "Android device"
+
+
 class RustyManager:
     """Coordinate storage, paired devices, and live sessions."""
 
@@ -261,6 +288,7 @@ class RustyManager:
             unique_id=device_id,
         )
         self.hass.config_entries.async_add_subentry(self.entry, subentry)
+        capabilities = normalized_client_capabilities(payload)
         device = DeviceRecord(
             device_id=device_id,
             name=pairing.name,
@@ -268,7 +296,7 @@ class RustyManager:
             subentry_id=subentry.subentry_id,
             profile_id=pairing.profile_id,
             area_id=pairing.area_id,
-            capabilities=dict(payload.get("capabilities") or {}),
+            capabilities=capabilities,
             display=dict(payload.get("display") or {}),
         )
         self.storage.devices[device_id] = device
@@ -279,7 +307,7 @@ class RustyManager:
             identifiers={("rustyhama", device_id)},
             manufacturer="RustyHAMA",
             name=pairing.name,
-            model=str(payload.get("model") or "Android device"),
+            model=client_model(capabilities),
             sw_version=str(payload.get("app_version") or "unknown"),
             configuration_url=f"homeassistant://navigate/rustyhama/device/{device_id}",
         )
@@ -325,8 +353,8 @@ class RustyManager:
             device.last_seen,
         )
         device.token_hash = token_hash(credential)
-        if "capabilities" in payload:
-            device.capabilities = dict(payload.get("capabilities") or {})
+        if "capabilities" in payload or "platform" in payload:
+            device.capabilities = normalized_client_capabilities(payload)
         if "display" in payload:
             device.display = dict(payload.get("display") or {})
         # Telemetry and acknowledgement describe the removed installation, not

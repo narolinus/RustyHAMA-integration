@@ -1,4 +1,4 @@
-"""Optional RustyHAMA Android media player."""
+"""Optional RustyHAMA device media player."""
 
 from __future__ import annotations
 

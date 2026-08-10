@@ -26,7 +26,7 @@ def local_privacy_locked(device: DeviceRecord, feature: str) -> bool:
 
 
 class RustyEntity(Entity):
-    """Base entity backed by a paired Android device."""
+    """Base entity backed by a paired RustyHAMA client."""
 
     _attr_has_entity_name = True
 
@@ -39,9 +39,20 @@ class RustyEntity(Entity):
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, device.device_id)},
             manufacturer="RustyHAMA",
-            model=str(device.capabilities.get("model", "Android device")),
+            model=str(
+                device.capabilities.get("model")
+                or (
+                    "Linux device"
+                    if device.capabilities.get("platform") == "linux"
+                    else "Android device"
+                )
+            ),
             name=device.name,
-            sw_version=str(device.telemetry.get("app_version", "unknown")),
+            sw_version=str(
+                device.telemetry.get("app_version")
+                or device.capabilities.get("client_version")
+                or "unknown"
+            ),
             configuration_url=(
                 f"homeassistant://navigate/rustyhama/device/{device.device_id}"
             ),

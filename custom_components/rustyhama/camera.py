@@ -24,7 +24,7 @@ _MAX_SNAPSHOT_BYTES = 10 * 1024 * 1024
 
 
 class RustyCamera(RustyEntity, Camera):
-    """HA-proxied Android camera."""
+    """HA-proxied RustyHAMA device camera."""
 
     _attr_name = "Camera"
     _attr_supported_features = CameraEntityFeature.STREAM

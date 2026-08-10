@@ -35,6 +35,9 @@ SENSORS = (
     SensorSpec("active_tab", "Active tab", "active_tab", category=None),
     SensorSpec("last_seen", "Last seen", "last_seen", device_class=SensorDeviceClass.TIMESTAMP),
     SensorSpec("app_version", "App version", "app_version"),
+    SensorSpec("platform", "Platform", "platform"),
+    SensorSpec("os_version", "Operating system", "os_version"),
+    SensorSpec("architecture", "Architecture", "architecture"),
     SensorSpec("android_version", "Android version", "android_version"),
     SensorSpec("uptime", "Uptime", "uptime_seconds", UnitOfTime.SECONDS, SensorDeviceClass.DURATION),
     SensorSpec("free_storage", "Free storage", "free_storage_bytes", "B", SensorDeviceClass.DATA_SIZE),
@@ -58,7 +61,11 @@ class RustySensor(RustyEntity, SensorEntity):
 
     @property
     def native_value(self) -> Any:
-        source = {**self.device.telemetry, "display": self.device.display}
+        source = {
+            **self.device.capabilities,
+            **self.device.telemetry,
+            "display": self.device.display,
+        }
         if self.spec.key == "last_seen":
             return (
                 dt_util.parse_datetime(self.device.last_seen)
@@ -71,6 +78,8 @@ class RustySensor(RustyEntity, SensorEntity):
 def _entities(manager: Any, device: DeviceRecord) -> list[RustySensor]:
     entities = [RustySensor(manager, device, spec) for spec in SENSORS]
     for sensor in device.capabilities.get("sensors", []):
+        if isinstance(sensor, str):
+            sensor = {"type": sensor}
         if not isinstance(sensor, dict) or not sensor.get("type"):
             continue
         sensor_type = str(sensor["type"])

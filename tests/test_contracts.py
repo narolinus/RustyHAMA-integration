@@ -15,7 +15,11 @@ from custom_components.rustyhama.api import (
 )
 from custom_components.rustyhama.dashboard_compiler import Compilation
 from custom_components.rustyhama.entity import local_privacy_locked
-from custom_components.rustyhama.manager import RustyManager
+from custom_components.rustyhama.manager import (
+    RustyManager,
+    client_model,
+    normalized_client_capabilities,
+)
 from custom_components.rustyhama.merge import apply_tab_order, merge_patch, redact_secrets
 from custom_components.rustyhama.models import DeviceRecord
 from custom_components.rustyhama.protocol import envelope, validate_message
@@ -319,3 +323,35 @@ def test_last_seen_timestamp_sensor_returns_datetime() -> None:
     value = RustySensor(object(), device, spec).native_value
 
     assert value == datetime(2026, 8, 2, 12, 30, tzinfo=UTC)
+
+
+def test_linux_pairing_metadata_is_platform_neutral() -> None:
+    capabilities = normalized_client_capabilities(
+        {
+            "platform": "linux",
+            "model": "Raspberry Pi Zero 2 W",
+            "os_version": "Raspberry Pi OS",
+            "architecture": "arm",
+            "app_version": "0.1.0",
+            "capabilities": {"sensors": ["temperature"]},
+        }
+    )
+
+    assert capabilities["platform"] == "linux"
+    assert capabilities["client_version"] == "0.1.0"
+    assert client_model(capabilities) == "Raspberry Pi Zero 2 W"
+
+    device = DeviceRecord(
+        "linux-device",
+        "Hall display",
+        "hash",
+        "subentry",
+        capabilities=capabilities,
+    )
+    platform_spec = next(item for item in SENSORS if item.key == "platform")
+    assert RustySensor(object(), device, platform_spec).native_value == "linux"
+
+
+def test_unknown_pairing_platform_is_rejected() -> None:
+    with pytest.raises(ValueError, match="unsupported_client_platform"):
+        normalized_client_capabilities({"platform": "unknown"})

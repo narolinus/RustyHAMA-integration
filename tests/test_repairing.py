@@ -142,7 +142,10 @@ async def test_complete_repairing_reuses_identity_and_revokes_old_installation(
     assert device.area_id == "kitchen-area"
     assert device.override == {"theme": {"accent_color": "#123456"}}
     assert device.provider_bindings == {"photos": "immich-main"}
-    assert device.capabilities == {"model": "Reinstalled tablet"}
+    assert device.capabilities == {
+        "model": "Reinstalled tablet",
+        "platform": "android",
+    }
     assert device.display == {"width_px": 1280}
     assert device.telemetry == {}
     assert device.acknowledged_revision == 0

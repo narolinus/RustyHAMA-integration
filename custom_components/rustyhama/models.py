@@ -18,7 +18,7 @@ def utc_iso() -> str:
 
 @dataclass(slots=True)
 class DeviceRecord:
-    """Persistent and live data for one paired Android device."""
+    """Persistent and live data for one paired RustyHAMA client."""
 
     device_id: str
     name: str
