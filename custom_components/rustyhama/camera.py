@@ -6,7 +6,7 @@ import base64
 import logging
 from typing import Any
 
-from aiohttp import ClientError, ClientTimeout, web
+from aiohttp import ClientError, ClientTimeout, Fingerprint, web
 from homeassistant.components.camera import Camera, CameraEntityFeature
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import (
@@ -15,7 +15,11 @@ from homeassistant.helpers.aiohttp_client import (
 )
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .camera_url import validated_direct_snapshot_url, validated_direct_stream_url
+from .camera_url import (
+    validated_direct_snapshot_url,
+    validated_direct_stream_url,
+    validated_direct_tls_fingerprint,
+)
 from .entity import RustyEntity, async_setup_dynamic_entities, local_privacy_locked
 from .models import DeviceRecord
 
@@ -62,7 +66,9 @@ class RustyCamera(RustyEntity, Camera):
             try:
                 session = async_get_clientsession(self.hass)
                 async with session.get(
-                    direct_url, timeout=ClientTimeout(total=5)
+                    direct_url,
+                    timeout=ClientTimeout(total=5),
+                    ssl=self._direct_tls_fingerprint(),
                 ) as response:
                     response.raise_for_status()
                     content_type = response.headers.get("Content-Type", "")
@@ -118,6 +124,13 @@ class RustyCamera(RustyEntity, Camera):
             expected_base_path=str(config.get("base_path", "/device_camera")),
         )
 
+    def _direct_tls_fingerprint(self) -> Fingerprint | None:
+        """Return aiohttp's certificate pin for a direct HTTPS camera."""
+        fingerprint = validated_direct_tls_fingerprint(
+            self.device.telemetry, self.camera_id
+        )
+        return Fingerprint(fingerprint) if fingerprint is not None else None
+
     async def handle_async_mjpeg_stream(
         self, request: web.Request
     ) -> web.StreamResponse | None:
@@ -135,6 +148,7 @@ class RustyCamera(RustyEntity, Camera):
                 request,
                 session.get(
                     direct_url,
+                    ssl=self._direct_tls_fingerprint(),
                     timeout=ClientTimeout(
                         total=None, connect=5, sock_connect=5, sock_read=None
                     ),
@@ -152,7 +166,10 @@ class RustyCamera(RustyEntity, Camera):
 
     async def stream_source(self) -> str | None:
         """Return a direct pinned LAN URL when the device advertises one."""
-        return self._direct_stream_url()
+        direct_url = self._direct_stream_url()
+        # HA's generic stream worker cannot receive aiohttp's Fingerprint object.
+        # HTTPS therefore stays on the custom pinned proxy path above.
+        return direct_url if direct_url and direct_url.startswith("http://") else None
 
 
 def _entities(manager: Any, device: DeviceRecord) -> list[RustyCamera]:
