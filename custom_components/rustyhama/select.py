@@ -20,7 +20,7 @@ SPECS = {
     "audio_route": (
         "Audio route",
         "voice_assistant.audio_route",
-        ["system", "speakerphone", "earpiece"],
+        ["system", "speakerphone", "earpiece", "bluetooth"],
         "system",
     ),
     "vad": ("Voice activity detection", "voice_assistant.vad", ["server", "device"], "server"),

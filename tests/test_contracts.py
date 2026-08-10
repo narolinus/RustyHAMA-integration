@@ -158,6 +158,23 @@ async def test_device_wake_word_select_publishes_selected_model() -> None:
     }
 
 
+def test_audio_route_select_exposes_bluetooth_communication_audio() -> None:
+    device = DeviceRecord("device", "Tablet", "hash", "subentry")
+
+    class Storage:
+        @staticmethod
+        def effective_config(_device: DeviceRecord) -> dict[str, object]:
+            return {"voice_assistant": {"audio_route": "bluetooth"}}
+
+    class Manager:
+        storage = Storage()
+
+    entity = RustySelect(Manager(), device, "audio_route")
+
+    assert "bluetooth" in entity.options
+    assert entity.current_option == "bluetooth"
+
+
 @pytest.mark.asyncio
 async def test_active_tab_select_uses_live_state_and_direct_command() -> None:
     """Active tab has one truth and never republishes the dashboard."""
