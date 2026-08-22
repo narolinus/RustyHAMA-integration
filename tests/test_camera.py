@@ -5,6 +5,7 @@ from typing import Any
 from custom_components.rustyhama.camera_url import (
     validated_direct_snapshot_url,
     validated_direct_stream_url,
+    validated_direct_tls_fingerprint,
 )
 
 
@@ -91,6 +92,22 @@ def test_direct_stream_url_accepts_only_advertised_device_endpoint() -> None:
             _telemetry(snapshot, stream_url=stream + "?redirect=1"), "0"
         )
         is None
+    )
+
+
+def test_direct_https_requires_and_exposes_a_certificate_pin() -> None:
+    fingerprint = "ab" * 32
+    snapshot = "https://172.20.19.2:8765/device_camera/0/snapshot.jpg"
+    telemetry = _telemetry(snapshot)
+    telemetry["cameras"]["0"]["stream_url"] = (
+        "https://172.20.19.2:8765/device_camera/0/stream.mjpeg"
+    )
+    assert validated_direct_snapshot_url(telemetry, "0") is None
+
+    telemetry["cameras"]["0"]["tls_fingerprint"] = fingerprint
+    assert validated_direct_snapshot_url(telemetry, "0") == snapshot
+    assert validated_direct_tls_fingerprint(telemetry, "0") == bytes.fromhex(
+        fingerprint
     )
     assert (
         validated_direct_stream_url(
