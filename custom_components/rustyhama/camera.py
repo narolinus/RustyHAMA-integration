@@ -124,12 +124,12 @@ class RustyCamera(RustyEntity, Camera):
             expected_base_path=str(config.get("base_path", "/device_camera")),
         )
 
-    def _direct_tls_fingerprint(self) -> Fingerprint | None:
+    def _direct_tls_fingerprint(self) -> Fingerprint | bool:
         """Return aiohttp's certificate pin for a direct HTTPS camera."""
         fingerprint = validated_direct_tls_fingerprint(
             self.device.telemetry, self.camera_id
         )
-        return Fingerprint(fingerprint) if fingerprint is not None else None
+        return Fingerprint(fingerprint) if fingerprint is not None else True
 
     async def handle_async_mjpeg_stream(
         self, request: web.Request

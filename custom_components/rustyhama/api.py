@@ -17,6 +17,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .const import (
+    DEVICE_ASSET_PATH,
     DEVICE_WS_PATH,
     DOMAIN,
     MA_PROVIDER_PATH,
@@ -47,6 +48,26 @@ def _device_auth(request: web.Request) -> tuple[str, str]:
             return device_id, credential
         return "", ""
     return request.query.get("device_id", ""), request.query.get("credential", "")
+
+
+def _configuration_references_path(value: Any, raw_path: str, path: str) -> bool:
+    """Return whether an effective configuration contains this exact media path."""
+    if isinstance(value, str):
+        if value in {raw_path, path}:
+            return True
+        parsed = urlsplit(value)
+        configured = parsed.path + (f"?{parsed.query}" if parsed.query else "")
+        return bool(parsed.scheme and configured in {raw_path, path})
+    if isinstance(value, dict):
+        return any(
+            _configuration_references_path(item, raw_path, path)
+            for item in value.values()
+        )
+    if isinstance(value, (list, tuple)):
+        return any(
+            _configuration_references_path(item, raw_path, path) for item in value
+        )
+    return False
 
 
 class PairView(HomeAssistantView):
@@ -174,6 +195,77 @@ class DeviceStreamView(HomeAssistantView):
             except asyncio.QueueFull:
                 pass
         return websocket
+
+
+class DeviceAssetView(HomeAssistantView):
+    """Proxy signed HA dashboard assets for paired native clients.
+
+    Device credentials deliberately are not Home Assistant user tokens. This
+    endpoint exposes only same-origin media referenced by the effective
+    dashboard and entity proxy paths inside that device's compiled scope.
+    """
+
+    url = DEVICE_ASSET_PATH
+    name = "api:rustyhama:device_asset"
+    requires_auth = False
+    _MAX_BYTES = 64 * 1024 * 1024
+    _ENTITY_PREFIXES = (
+        "/api/camera_proxy/",
+        "/api/media_player_proxy/",
+        "/api/image_proxy/",
+    )
+    _SAFE_PREFIXES = ("/media/", "/local/")
+
+    async def get(self, request: web.Request) -> web.StreamResponse:
+        if not request.secure:
+            raise web.HTTPUpgradeRequired(text="HTTPS required")
+        device_id, credential = _device_auth(request)
+        manager = _manager(request)
+        device = manager.authenticate(device_id, credential)
+        if device is None:
+            raise web.HTTPUnauthorized()
+        raw_path = str(request.query.get("path", ""))
+        parsed = urlsplit(raw_path)
+        if parsed.scheme or parsed.netloc or not parsed.path.startswith("/"):
+            raise web.HTTPBadRequest(text="same-origin path required")
+        if ".." in parsed.path.split("/"):
+            raise web.HTTPBadRequest(text="invalid path")
+
+        allowed = False
+        for prefix in self._ENTITY_PREFIXES:
+            if parsed.path.startswith(prefix):
+                entity_id = parsed.path.removeprefix(prefix).split("/", 1)[0]
+                allowed = entity_id in manager.allowed_entities(device)
+                break
+        if parsed.path.startswith(self._SAFE_PREFIXES):
+            allowed = _configuration_references_path(
+                manager.storage.effective_config(device), raw_path, parsed.path
+            )
+        if not allowed:
+            raise web.HTTPForbidden(text="asset_not_allowed")
+
+        upstream = str(request.url.origin()) + raw_path
+        session = async_get_clientsession(manager.hass)
+        async with session.get(
+            upstream, headers={"Accept": "image/*,audio/*,video/*"}
+        ) as response:
+            content = await response.content.read(self._MAX_BYTES + 1)
+            if len(content) > self._MAX_BYTES:
+                raise web.HTTPRequestEntityTooLarge(
+                    max_size=self._MAX_BYTES, actual_size=len(content)
+                )
+            content_type = response.content_type or "application/octet-stream"
+            if response.status < 400 and not content_type.startswith(
+                ("image/", "audio/", "video/")
+            ):
+                raise web.HTTPUnsupportedMediaType(
+                    text="upstream did not return media"
+                )
+            return web.Response(
+                body=content,
+                status=response.status,
+                content_type=content_type,
+            )
 
 
 class PanelJavaScriptView(HomeAssistantView):
@@ -433,6 +525,7 @@ def register_http_views(hass: HomeAssistant) -> None:
     hass.http.register_view(PairView())
     hass.http.register_view(DeviceWebSocketView())
     hass.http.register_view(DeviceStreamView())
+    hass.http.register_view(DeviceAssetView())
     hass.http.register_view(PanelJavaScriptView())
     hass.http.register_view(PanelFontView())
     hass.http.register_view(ImmichProviderView())

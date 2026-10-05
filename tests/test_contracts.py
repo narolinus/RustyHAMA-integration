@@ -9,9 +9,11 @@ import voluptuous as vol
 from homeassistant.exceptions import HomeAssistantError
 
 from custom_components.rustyhama.api import (
+    DeviceAssetView,
     DeviceWebSocketView,
     PanelFontView,
     PanelJavaScriptView,
+    _configuration_references_path,
 )
 from custom_components.rustyhama.dashboard_compiler import Compilation
 from custom_components.rustyhama.entity import local_privacy_locked
@@ -253,6 +255,31 @@ def test_device_control_channel_uses_only_protocol_heartbeat() -> None:
     assert "WebSocketResponse(" in control_view
     assert "heartbeat=" not in control_view
     assert DeviceWebSocketView.requires_auth is False
+
+
+def test_device_asset_proxy_is_narrow_and_device_authenticated() -> None:
+    source = Path("custom_components/rustyhama/api.py").read_text()
+    asset = source[
+        source.index("class DeviceAssetView") : source.index("class PanelJavaScriptView")
+    ]
+    assert DeviceAssetView.requires_auth is False
+    assert "manager.authenticate(device_id, credential)" in asset
+    assert "manager.allowed_entities(device)" in asset
+    assert 'parsed.scheme or parsed.netloc' in asset
+    assert "_MAX_BYTES + 1" in asset
+
+
+def test_dashboard_asset_path_matching_is_exact() -> None:
+    config = {"tabs": [{"widgets": [{"image_url": "/local/family/photo.jpg"}]}]}
+    assert _configuration_references_path(
+        config, "/local/family/photo.jpg", "/local/family/photo.jpg"
+    )
+    assert not _configuration_references_path(
+        config, "/local/family/photo", "/local/family/photo"
+    )
+    assert not _configuration_references_path(
+        config, "/local/family/photo.jpg/child", "/local/family/photo.jpg/child"
+    )
 
 
 def test_device_protocol_has_one_authoritative_transport() -> None:

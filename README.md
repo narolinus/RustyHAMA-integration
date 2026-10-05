@@ -3,8 +3,9 @@
 ![RustyHAMA](custom_components/rustyhama/brand/logo.png)
 
 RustyHAMA is the Home Assistant 2026.7+ integration for paired Android wall
-tablets. It owns device configuration, dashboard profiles, credentials,
-provider connections, typed actions and native Home Assistant entities.
+tablets and the native RustyHAMA Linux client. It owns device configuration,
+dashboard profiles, credentials, provider connections, typed actions and native
+Home Assistant entities.
 
 > This GitHub repository is the public HACS mirror. Development and support are
 > maintained in [Forgejo](https://dev.spittank.org/daniel/RustyHAMA-Integration).
