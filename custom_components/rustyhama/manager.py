@@ -24,6 +24,7 @@ from homeassistant.config_entries import ConfigEntry, ConfigSubentry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.dispatcher import async_dispatcher_send
+from homeassistant.helpers.json import json_dumps
 from homeassistant.util import dt as dt_util
 
 from .const import (
@@ -638,7 +639,7 @@ class RustyManager:
     ) -> bool:
         """Deliver over the sole control channel or retire that failed session."""
         try:
-            await session.websocket.send_json(message)
+            await session.websocket.send_json(message, dumps=json_dumps)
         except Exception as err:
             _LOGGER.warning(
                 "RustyHAMA WebSocket delivery failed for %s; closing session",
