@@ -11,6 +11,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 AUTO_ENTITY_TYPES = frozenset({"auto_entities", "auto-entities", "custom:auto-entities"})
+TABBED_CARD_TYPES = frozenset({"tabbed_card", "tabbed-card", "custom:tabbed-card"})
 ENTITY_KEYS = frozenset({"entity", "entity_id"})
 _NUMBER = re.compile(r"^(<=|>=|!=|!|=|<|>)\s*(-?\d+(?:\.\d+)?)$")
 _DURATION = re.compile(r"^(<=|>=|!=|!|=|<|>)?\s*(\d+(?:\.\d+)?)\s*([smhdw])?(?:\s+ago)?$")
@@ -43,9 +44,35 @@ class DashboardCompiler:
         selected: set[str] = set()
         dynamic = False
 
+        used_widget_ids: set[str] = set()
+
+        def collect_ids(value: Any) -> None:
+            if isinstance(value, dict):
+                if isinstance(widget_id := value.get("id"), str):
+                    used_widget_ids.add(widget_id)
+                for child in value.values():
+                    collect_ids(child)
+            elif isinstance(value, list):
+                for child in value:
+                    collect_ids(child)
+
+        collect_ids(result.get("tabs"))
+        next_subtab_id = 0
+
         def visit(value: Any) -> None:
             nonlocal dynamic
+            nonlocal next_subtab_id
             if isinstance(value, dict):
+                if str(value.get("type", "")).lower() in TABBED_CARD_TYPES:
+                    for tab in value.get("tabs") or []:
+                        if not isinstance(tab, dict) or not isinstance(card := tab.get("card"), dict):
+                            continue
+                        if not card.get("id"):
+                            while (card_id := f"rustyhama_subtab_{next_subtab_id}") in used_widget_ids:
+                                next_subtab_id += 1
+                            card["id"] = card_id
+                            used_widget_ids.add(card_id)
+                            next_subtab_id += 1
                 if str(value.get("type", "")).lower() in AUTO_ENTITY_TYPES:
                     entries, is_dynamic = self._resolve_auto_entities(value, states, metadata)
                     value["entities"] = entries

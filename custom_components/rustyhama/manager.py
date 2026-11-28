@@ -761,6 +761,10 @@ class RustyManager:
             compilation = self._compile(device)
         return set(compilation.entity_ids)
 
+    def dashboard_config(self, device: DeviceRecord) -> dict[str, Any]:
+        """Return the same dashboard model used by the paired client."""
+        return (self._compiled.get(device.device_id) or self._compile(device)).config
+
     def _compile(self, device: DeviceRecord) -> Compilation:
         """Compile a fresh view model; callers decide whether to deploy it."""
         compilation = self.compiler.compile(self.storage.effective_config(device), device.area_id)

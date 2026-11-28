@@ -4,14 +4,22 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import AsyncIterator
+import time
+from collections.abc import AsyncIterable, AsyncIterator
+from dataclasses import dataclass
 from typing import Any
 
-from homeassistant.components import wake_word
+from homeassistant.components import stt, wake_word
 from homeassistant.components.assist_pipeline import (
+    AudioSettings,
     PipelineEvent,
     PipelineStage,
     async_get_pipeline,
+)
+from homeassistant.components.assist_pipeline.pipeline import (
+    PipelineEventType,
+    PipelineInput,
+    PipelineRun,
 )
 from homeassistant.components.assist_satellite import (
     AssistSatelliteAnnouncement,
@@ -20,16 +28,56 @@ from homeassistant.components.assist_satellite import (
     AssistSatelliteEntityFeature,
     AssistSatelliteWakeWord,
 )
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.components.conversation import ConversationResult
+from homeassistant.core import Context, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import chat_session
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
+from homeassistant.helpers.entity import CONTEXT_RECENT_TIME_SECONDS
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.helpers.intent import IntentResponse, IntentResponseErrorCode
 
 from .const import SIGNAL_ASSIST_EVENT, SIGNAL_ASSIST_START
 from .entity import RustyEntity, async_setup_dynamic_entities, local_privacy_locked
+from .manager import RustyManager
 from .models import DeviceRecord
+from .voice_navigation import async_handle_navigation
 
 _LOGGER = logging.getLogger(__name__)
+
+
+@dataclass(kw_only=True)
+class RustyNavigationRun(PipelineRun):
+    """Keep dashboard commands inside this device's HA pipeline."""
+
+    manager: RustyManager
+    device: DeviceRecord
+
+    async def recognize_intent(
+        self, intent_input: str, conversation_id: str, conversation_extra_system_prompt: str | None
+    ) -> tuple[str, bool]:
+        """Try dashboard navigation, then use the original Assist agent."""
+        language = self.pipeline.conversation_language
+        if language == "*":
+            language = self.pipeline.stt_language or self.pipeline.tts_language or self.pipeline.language
+        if not self._intent_agent_only and (result := await async_handle_navigation(
+            self.manager, self.device, intent_input, language,
+        )) is not None:
+            speech, error = result
+            self.process_event(PipelineEvent(PipelineEventType.INTENT_START, {
+                "engine": "rustyhama", "language": language, "intent_input": intent_input,
+            }))
+            response = IntentResponse(language)
+            if error:
+                response.async_set_error(IntentResponseErrorCode.UNKNOWN, speech)
+            else:
+                response.async_set_speech(speech)
+            self.process_event(PipelineEvent(PipelineEventType.INTENT_END, {
+                "processed_locally": True,
+                "intent_output": ConversationResult(response, conversation_id).as_dict(),
+            }))
+            return speech, False
+        return await super().recognize_intent(intent_input, conversation_id, conversation_extra_system_prompt)
 
 
 class RustyAssistSatellite(RustyEntity, AssistSatelliteEntity):
@@ -98,7 +146,7 @@ class RustyAssistSatellite(RustyEntity, AssistSatelliteEntity):
                     stream_id, selected, end_stage
                 )
             else:
-                await self.async_accept_pipeline_from_satellite(
+                await self._async_accept_dashboard_pipeline(
                     self.manager.async_stream(stream_id),
                     start_stage=start_stage,
                     end_stage=end_stage,
@@ -115,6 +163,79 @@ class RustyAssistSatellite(RustyEntity, AssistSatelliteEntity):
                 "error", {"code": "pipeline_failed", "message": str(err)}
             )
             await self._async_forward_event("run-end", {})
+
+    async def _async_accept_dashboard_pipeline(
+        self,
+        audio_stream: AsyncIterable[bytes],
+        start_stage: PipelineStage,
+        end_stage: PipelineStage,
+        wake_word_phrase: str | None,
+    ) -> None:
+        """Run a regular satellite pipeline with device-local intent recognition."""
+        if (
+            start_stage not in (PipelineStage.WAKE_WORD, PipelineStage.STT)
+            or end_stage not in (PipelineStage.INTENT, PipelineStage.TTS)
+            or self._wake_word_intercept_future is not None
+            or self._ask_question_future is not None
+        ):
+            await self.async_accept_pipeline_from_satellite(
+                audio_stream, start_stage, end_stage, wake_word_phrase
+            )
+            return
+
+        # HA's satellite audio entry point constructs its PipelineRun internally.
+        # Keep its state, cancellation and chat session while supplying our own run.
+        await self._cancel_running_pipeline()
+        extra_prompt, self._extra_system_prompt = self._extra_system_prompt, None
+        if (
+            self._context is None
+            or self._context_set is None
+            or time.time() - self._context_set > CONTEXT_RECENT_TIME_SECONDS
+        ):
+            self.async_set_context(Context())
+        assert self._context is not None
+        self._run_has_tts = False
+        run = RustyNavigationRun(
+            self.hass,
+            context=self._context,
+            pipeline=async_get_pipeline(self.hass, self._resolve_pipeline()),
+            start_stage=start_stage,
+            end_stage=end_stage,
+            event_callback=self._internal_on_pipeline_event,
+            tts_audio_output=self.tts_options,
+            audio_settings=AudioSettings(silence_seconds=self._resolve_vad_sensitivity()),
+            manager=self.manager,
+            device=self.device,
+        )
+        assert self.platform.config_entry is not None
+        with chat_session.async_get_chat_session(self.hass, self._conversation_id) as session:
+            self._conversation_id = session.conversation_id
+            request = PipelineInput(
+                run=run,
+                session=session,
+                stt_metadata=stt.SpeechMetadata(
+                    language="",
+                    format=stt.AudioFormats.WAV,
+                    codec=stt.AudioCodecs.PCM,
+                    bit_rate=stt.AudioBitRates.BITRATE_16,
+                    sample_rate=stt.AudioSampleRates.SAMPLERATE_16000,
+                    channel=stt.AudioChannels.CHANNEL_MONO,
+                ),
+                stt_stream=audio_stream,
+                wake_word_phrase=wake_word_phrase,
+                conversation_extra_system_prompt=extra_prompt,
+                device_id=self.registry_entry.device_id if self.registry_entry else None,
+                satellite_id=self.entity_id,
+            )
+            task = self.platform.config_entry.async_create_background_task(
+                self.hass, request.execute(validate=True), f"{self.entity_id}_pipeline"
+            )
+            self._pipeline_task = task
+            try:
+                await task
+            finally:
+                if self._pipeline_task is task:
+                    self._pipeline_task = None
 
     @callback
     def async_get_configuration(self) -> AssistSatelliteConfiguration:
@@ -216,7 +337,7 @@ class RustyAssistSatellite(RustyEntity, AssistSatelliteEntity):
             async for chunk, _timestamp in timed_iterator:
                 yield chunk
 
-        await self.async_accept_pipeline_from_satellite(
+        await self._async_accept_dashboard_pipeline(
             speech_audio(),
             start_stage=PipelineStage.STT,
             end_stage=end_stage,
