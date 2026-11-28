@@ -7,6 +7,7 @@ import logging
 import time
 from collections.abc import AsyncIterable, AsyncIterator
 from dataclasses import dataclass
+from inspect import signature
 from typing import Any
 
 from homeassistant.components import stt, wake_word
@@ -44,6 +45,9 @@ from .models import DeviceRecord
 from .voice_navigation import async_handle_navigation
 
 _LOGGER = logging.getLogger(__name__)
+_SATELLITE_CHAT_OPTIONS: dict[str, Any] = (
+    {"context": None} if "context" in signature(chat_session.async_get_chat_session).parameters else {}
+)
 
 
 @dataclass(kw_only=True)
@@ -53,31 +57,62 @@ class RustyNavigationRun(PipelineRun):
     manager: RustyManager
     device: DeviceRecord
 
+    def __post_init__(self) -> None:
+        """Install the navigation step on Core versions with a separate processor."""
+        super().__post_init__()
+        processor = getattr(self, "_processor", None)
+        if processor is None:
+            return
+
+        original_recognize_intent = processor.recognize_intent
+
+        async def recognize(
+            intent_input: str, conversation_id: str, conversation_extra_system_prompt: str | None
+        ) -> tuple[str, bool]:
+            if not processor._intent_agent_only and (
+                result := await self._async_recognize_navigation(intent_input, conversation_id)
+            ) is not None:
+                return result
+            return await original_recognize_intent(
+                intent_input, conversation_id, conversation_extra_system_prompt
+            )
+
+        processor.recognize_intent = recognize
+
     async def recognize_intent(
         self, intent_input: str, conversation_id: str, conversation_extra_system_prompt: str | None
     ) -> tuple[str, bool]:
-        """Try dashboard navigation, then use the original Assist agent."""
+        """Handle navigation on Core versions that keep recognition on the run."""
+        if not self._intent_agent_only and (
+            result := await self._async_recognize_navigation(intent_input, conversation_id)
+        ) is not None:
+            return result
+        return await super().recognize_intent(intent_input, conversation_id, conversation_extra_system_prompt)
+
+    async def _async_recognize_navigation(
+        self, intent_input: str, conversation_id: str
+    ) -> tuple[str, bool] | None:
+        """Match dashboard commands and emit a local Assist result."""
         language = self.pipeline.conversation_language
         if language == "*":
             language = self.pipeline.stt_language or self.pipeline.tts_language or self.pipeline.language
-        if not self._intent_agent_only and (result := await async_handle_navigation(
-            self.manager, self.device, intent_input, language,
-        )) is not None:
-            speech, error = result
-            self.process_event(PipelineEvent(PipelineEventType.INTENT_START, {
-                "engine": "rustyhama", "language": language, "intent_input": intent_input,
-            }))
-            response = IntentResponse(language)
-            if error:
-                response.async_set_error(IntentResponseErrorCode.UNKNOWN, speech)
-            else:
-                response.async_set_speech(speech)
-            self.process_event(PipelineEvent(PipelineEventType.INTENT_END, {
-                "processed_locally": True,
-                "intent_output": ConversationResult(response, conversation_id).as_dict(),
-            }))
-            return speech, False
-        return await super().recognize_intent(intent_input, conversation_id, conversation_extra_system_prompt)
+        result = await async_handle_navigation(self.manager, self.device, intent_input, language)
+        if result is None:
+            return None
+        speech, error = result
+        self.process_event(PipelineEvent(PipelineEventType.INTENT_START, {
+            "engine": "rustyhama", "language": language, "intent_input": intent_input,
+        }))
+        response = IntentResponse(language)
+        if error:
+            response.async_set_error(IntentResponseErrorCode.UNKNOWN, speech)
+        else:
+            response.async_set_speech(speech)
+        self.process_event(PipelineEvent(PipelineEventType.INTENT_END, {
+            "processed_locally": True,
+            "intent_output": ConversationResult(response, conversation_id).as_dict(),
+        }))
+        return speech, False
 
 
 class RustyAssistSatellite(RustyEntity, AssistSatelliteEntity):
@@ -208,7 +243,9 @@ class RustyAssistSatellite(RustyEntity, AssistSatelliteEntity):
             device=self.device,
         )
         assert self.platform.config_entry is not None
-        with chat_session.async_get_chat_session(self.hass, self._conversation_id) as session:
+        with chat_session.async_get_chat_session(
+            self.hass, self._conversation_id, **_SATELLITE_CHAT_OPTIONS
+        ) as session:
             self._conversation_id = session.conversation_id
             request = PipelineInput(
                 run=run,

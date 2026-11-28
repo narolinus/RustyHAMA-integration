@@ -63,6 +63,7 @@ def manager():
     ("phrase", "tab_id"),
     [
         ("Wechsel bitte zum Tab Kalender.", "agenda"),
+        ("Wechsel bitte zum Tabkalender.", "agenda"),
         ("Zum Kalender wechseln.", "agenda"),
         ("Wechsel zur Hausübersicht.", "home"),
         ("Wechsel zum Tepp-Haus.", "home"),
@@ -70,6 +71,7 @@ def manager():
         ("Öffne den Kalender-Tab.", "agenda"),
         ("Zeige mir die Regenradar-Vorschau.", "weather/nowcast"),
         ("Öffne den Untertab Sonne und Mond.", "weather/sky"),
+        ("Öffne den Untertabsonne und Mond.", "weather/sky"),
         ("Zeige mir Licht in der Küche.", "cuisine/kitchen-lights"),
     ],
 )

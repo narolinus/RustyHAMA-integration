@@ -221,12 +221,18 @@ async def async_handle_navigation(
     if not match and lang == "de":
         match = _POSTFIX.fullmatch(text)
     if match:
+        config = manager.dashboard_config(device)
+        name = re.sub(r" (?:tab|reiter|onglet)$", "", match["name"])
+        active_tab = str(device.telemetry.get("active_tab", ""))
         candidates = resolve_tabs(
-            manager.dashboard_config(device),
-            re.sub(r" (?:tab|reiter|onglet)$", "", match["name"]),
-            subtab=bool(match["subtab"]),
-            active_tab=str(device.telemetry.get("active_tab", "")),
+            config, name, subtab=bool(match["subtab"]), active_tab=active_tab
         )
+        # German transcripts can combine the navigation keyword with the tab name.
+        if not candidates and lang == "de" and (prefix := re.match(r"(untertab|tab)(?=\w)", name)):
+            candidates = resolve_tabs(
+                config, name[prefix.end():], subtab=bool(match["subtab"]) or prefix[0] == "untertab",
+                active_tab=active_tab,
+            )
         if not candidates:
             return None
         if len(candidates) > 1:
