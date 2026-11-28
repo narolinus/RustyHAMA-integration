@@ -5,18 +5,14 @@ from importlib import import_module
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
-from homeassistant.components import assist_pipeline, conversation, stt, tts
-from homeassistant.components.assist_pipeline import PipelineStage, async_get_pipeline
-from homeassistant.components.assist_pipeline.pipeline import PipelineRun
-from homeassistant.components.homeassistant.const import DATA_EXPOSED_ENTITIES
-from homeassistant.components.homeassistant.exposed_entities import ExposedEntities
+import pytest
 from homeassistant.core import HomeAssistant
 
-from custom_components.rustyhama import assist_satellite
 from custom_components.rustyhama.models import DeviceRecord
 
 
 async def test_satellite_routes_tabs_and_allows_normal_assist(tmp_path, monkeypatch):
+    pytest.importorskip("homeassistant.components.assist_pipeline", exc_type=ModuleNotFoundError)
     hass = HomeAssistant(str(tmp_path))
     try:
         await _exercise_satellite(hass, monkeypatch)
@@ -25,6 +21,14 @@ async def test_satellite_routes_tabs_and_allows_normal_assist(tmp_path, monkeypa
 
 
 async def _exercise_satellite(hass, monkeypatch):
+    from homeassistant.components import assist_pipeline, conversation, stt, tts
+    from homeassistant.components.assist_pipeline import PipelineStage, async_get_pipeline
+    from homeassistant.components.assist_pipeline.pipeline import PipelineRun
+    from homeassistant.components.homeassistant.const import DATA_EXPOSED_ENTITIES
+    from homeassistant.components.homeassistant.exposed_entities import ExposedEntities
+
+    from custom_components.rustyhama import assist_satellite
+
     exposed = ExposedEntities(hass)
     await exposed.async_initialize()
     hass.data[DATA_EXPOSED_ENTITIES] = exposed
