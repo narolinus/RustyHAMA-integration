@@ -35,8 +35,12 @@ def manager():
                 {
                     "id": "weather",
                     "title": "Wetter",
-                    "widgets": [tabbed(("Vorschau +2 h", "nowcast"), ("Sonne & Mond", "sky"))],
+                    "widgets": [tabbed(
+                        ("Vorschau +2 h", "nowcast"), ("Sonne & Mond", "sky"),
+                        ("Rückblick", "radar-history"), ("Pollenflug", "pollen"),
+                    )],
                 },
+                {"id": "spotify", "title": "Musik"},
                 {"id": "office", "title": "Büro", "widgets": [tabbed(("Licht", "office-lights"))]},
                 {
                     "id": "cuisine",
@@ -68,10 +72,17 @@ def manager():
         ("Wechsel zur Hausübersicht.", "home"),
         ("Wechsel zum Tepp-Haus.", "home"),
         ("Zeig mir das Wetter.", "weather"),
+        ("Spring zum Musiktab.", "spotify"),
+        ("Wechsle zum Musik-Tab.", "spotify"),
+        ("Öffne die Musikseite.", "spotify"),
         ("Öffne den Kalender-Tab.", "agenda"),
         ("Zeige mir die Regenradar-Vorschau.", "weather/nowcast"),
         ("Öffne den Untertab Sonne und Mond.", "weather/sky"),
         ("Öffne den Untertabsonne und Mond.", "weather/sky"),
+        ("Zeigt mir den Regenbadar-Rückblick.", "weather/radar-history"),
+        ("Ich meinte das Sub-Tab Rückblick.", "weather/radar-history"),
+        ("Zeige mir das Sub-Tab Pollenflug.", "weather/pollen"),
+        ("Zeige mir den Pollenflug-Sub-Tab.", "weather/pollen"),
         ("Zeige mir Licht in der Küche.", "cuisine/kitchen-lights"),
     ],
 )
@@ -123,7 +134,9 @@ async def test_duplicates_prefer_the_current_main_tab(manager, tablet):
         "Welche Termine stehen im Kalender?",
         "Zeig mir meine Termine im Kalender.",
         "Zeig mir das Wetter morgen.",
+        "Wie hoch ist der Pollenflug morgen?",
         "Schalte das Licht in der Küche ein.",
+        "Spiel Musik.",
     ],
 )
 async def test_ordinary_queries_and_home_control_are_not_consumed(manager, tablet, phrase):

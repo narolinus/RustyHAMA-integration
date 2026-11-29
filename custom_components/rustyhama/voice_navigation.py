@@ -14,12 +14,13 @@ if TYPE_CHECKING:
     from .manager import RustyManager
     from .models import DeviceRecord
 
+_DE_SUBTAB = r"unter ?tab|sub ?tab|unteransicht"
 _NAVIGATION = {
     "de": re.compile(
-        r"(?:bitte )?(?:zeig(?:e)?(?: mir| uns)?|oeffne|offne|"
+        r"(?:bitte )?(?:zeig[et]?(?: mir| uns)?|oeffne|offne|"
         r"(?:wechsle|wechsel|springe?|gehe?) (?:bitte )?(?:zu|zum|zur|auf|in)) "
         r"(?:bitte )?(?:(?:den|die|das|der|dem) )?"
-        r"(?:(?P<subtab>unter ?tab|unteransicht) |(?:tab|tepp|reiter|ansicht|seite) )?"
+        rf"(?:(?P<subtab>{_DE_SUBTAB}) |(?:tab|tepp|reiter|ansicht|seite) )?"
         r"(?P<name>.+?)(?: bitte)?"
     ),
     "en": re.compile(
@@ -35,8 +36,11 @@ _NAVIGATION = {
 }
 _POSTFIX = re.compile(
     r"(?:bitte )?(?:zu|zum|zur|auf|in) (?:(?:den|die|das|der|dem) )?"
-    r"(?:(?P<subtab>unter ?tab|unteransicht) |(?:tab|tepp|reiter|ansicht|seite) )?"
+    rf"(?:(?P<subtab>{_DE_SUBTAB}) |(?:tab|tepp|reiter|ansicht|seite) )?"
     r"(?P<name>.+?) (?:wechseln|springen|gehen)(?: bitte)?"
+)
+_SUBTAB_CORRECTION = re.compile(
+    rf"ich meinte (?:(?:den|die|das) )?(?P<subtab>{_DE_SUBTAB}) (?P<name>.+?)(?: bitte)?"
 )
 _SCREENSAVER = {
     "de": (
@@ -98,6 +102,14 @@ _COMMON_NAMES = (
     ("home", "home overview", "home page"),
     ("accueil", "page d'accueil"),
     ("wetter", "wetterseite", "wetterübersicht"),
+    ("musik", "musikseite", "musikübersicht", "music assistant"),
+    (
+        "rückblick",
+        "radar rückblick",
+        "regenradar rückblick",
+        "regenradarrückblick",
+        "regenbadar rückblick",
+    ),
     (
         "vorschau +2 h",
         "vorschau",
@@ -219,20 +231,27 @@ async def async_handle_navigation(
     text = _normalize(text)
     match = _NAVIGATION[lang].fullmatch(text)
     if not match and lang == "de":
-        match = _POSTFIX.fullmatch(text)
+        match = _POSTFIX.fullmatch(text) or _SUBTAB_CORRECTION.fullmatch(text)
     if match:
         config = manager.dashboard_config(device)
-        name = re.sub(r" (?:tab|reiter|onglet)$", "", match["name"])
+        postfix = r" reiter$" if lang == "de" else r" (?:tab|onglet)$"
+        name = re.sub(postfix, "", match["name"])
         active_tab = str(device.telemetry.get("active_tab", ""))
         candidates = resolve_tabs(
             config, name, subtab=bool(match["subtab"]), active_tab=active_tab
         )
         # German transcripts can combine the navigation keyword with the tab name.
-        if not candidates and lang == "de" and (prefix := re.match(r"(untertab|tab)(?=\w)", name)):
-            candidates = resolve_tabs(
-                config, name[prefix.end():], subtab=bool(match["subtab"]) or prefix[0] == "untertab",
-                active_tab=active_tab,
-            )
+        if not candidates and lang == "de":
+            if prefix := re.match(rf"(?P<subtab>{_DE_SUBTAB})(?=\w)|tab(?=\w)", name):
+                candidates = resolve_tabs(
+                    config, name[prefix.end():], subtab=bool(match["subtab"] or prefix["subtab"]),
+                    active_tab=active_tab,
+                )
+            elif suffix := re.search(rf"(?<=\w) *(?:(?P<subtab>{_DE_SUBTAB})|tab)$", name):
+                candidates = resolve_tabs(
+                    config, name[:suffix.start()], subtab=bool(match["subtab"] or suffix["subtab"]),
+                    active_tab=active_tab,
+                )
         if not candidates:
             return None
         if len(candidates) > 1:
