@@ -69,9 +69,10 @@ class RustyNavigationRun(PipelineRun):
         async def recognize(
             intent_input: str, conversation_id: str, conversation_extra_system_prompt: str | None
         ) -> tuple[str, bool]:
-            if not processor._intent_agent_only and (
-                result := await self._async_recognize_navigation(intent_input, conversation_id)
-            ) is not None:
+            result = await self._async_recognize_navigation(
+                intent_input, conversation_id, explicit_only=processor._intent_agent_only
+            )
+            if result is not None:
                 return result
             return await original_recognize_intent(
                 intent_input, conversation_id, conversation_extra_system_prompt
@@ -83,20 +84,23 @@ class RustyNavigationRun(PipelineRun):
         self, intent_input: str, conversation_id: str, conversation_extra_system_prompt: str | None
     ) -> tuple[str, bool]:
         """Handle navigation on Core versions that keep recognition on the run."""
-        if not self._intent_agent_only and (
-            result := await self._async_recognize_navigation(intent_input, conversation_id)
-        ) is not None:
+        result = await self._async_recognize_navigation(
+            intent_input, conversation_id, explicit_only=self._intent_agent_only
+        )
+        if result is not None:
             return result
         return await super().recognize_intent(intent_input, conversation_id, conversation_extra_system_prompt)
 
     async def _async_recognize_navigation(
-        self, intent_input: str, conversation_id: str
+        self, intent_input: str, conversation_id: str, *, explicit_only: bool
     ) -> tuple[str, bool] | None:
         """Match dashboard commands and emit a local Assist result."""
         language = self.pipeline.conversation_language
         if language == "*":
             language = self.pipeline.stt_language or self.pipeline.tts_language or self.pipeline.language
-        result = await async_handle_navigation(self.manager, self.device, intent_input, language)
+        result = await async_handle_navigation(
+            self.manager, self.device, intent_input, language, explicit_only=explicit_only
+        )
         if result is None:
             return None
         speech, error = result

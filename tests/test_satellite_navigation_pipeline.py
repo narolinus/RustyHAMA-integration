@@ -38,7 +38,7 @@ async def _exercise_satellite(hass, monkeypatch):
     assert await assist_pipeline.async_setup(hass, {})
     selected = replace(
         async_get_pipeline(hass), stt_engine="test", stt_language="de", tts_engine="test",
-        conversation_language="de",
+        conversation_language="*",
     )
     monkeypatch.setattr(assist_satellite, "async_get_pipeline", lambda *args: selected)
     stages = PipelineRun
@@ -49,9 +49,14 @@ async def _exercise_satellite(hass, monkeypatch):
     transcribe = AsyncMock()
     speak = AsyncMock()
     fallback = AsyncMock(return_value=("Kalenderantwort", False))
+    followup = False
+
+    async def prepare_intent(processor, *_args):
+        processor._intent_agent_only = followup
+
     monkeypatch.setattr(stages, "prepare_speech_to_text", AsyncMock())
     monkeypatch.setattr(stages, "speech_to_text", transcribe)
-    monkeypatch.setattr(stages, "prepare_recognize_intent", AsyncMock())
+    monkeypatch.setattr(stages, "prepare_recognize_intent", prepare_intent)
     monkeypatch.setattr(stages, "recognize_intent", fallback)
     monkeypatch.setattr(stages, "prepare_text_to_speech", AsyncMock())
     monkeypatch.setattr(stages, "text_to_speech", speak)
@@ -81,10 +86,12 @@ async def _exercise_satellite(hass, monkeypatch):
     async def audio():
         yield bytes(640)
 
-    for phrase, destination in [
-        ("Wechsel bitte zum Tabkalender.", "agenda"),
-        ("Zeige mir den Untertab Pollenflug.", "weather/pollen"),
+    for phrase, destination, expecting_followup in [
+        ("Wechsel bitte zum Tabkalender.", "agenda", False),
+        ("Zeige mir den Untertab Pollenflug.", "weather/pollen", False),
+        ("Wechsle zum Tag Wetter.", "weather", True),
     ]:
+        followup = expecting_followup
         transcribe.return_value = phrase
         await satellite._async_accept_dashboard_pipeline(
             audio(), PipelineStage.STT, PipelineStage.TTS, None
@@ -111,3 +118,10 @@ async def _exercise_satellite(hass, monkeypatch):
     assert fallback.await_args.args[0] == "Welche Termine stehen im Kalender?"
     manager.async_send_command.assert_not_awaited()
     speak.assert_awaited_once_with("Kalenderantwort")
+
+    transcribe.return_value = "Zeig mir das Wetter."
+    await satellite._async_accept_dashboard_pipeline(
+        audio(), PipelineStage.STT, PipelineStage.TTS, None
+    )
+    assert fallback.await_args.args[0] == "Zeig mir das Wetter."
+    manager.async_send_command.assert_not_awaited()

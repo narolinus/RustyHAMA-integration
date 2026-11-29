@@ -14,30 +14,36 @@ if TYPE_CHECKING:
     from .manager import RustyManager
     from .models import DeviceRecord
 
-_DE_SUBTAB = r"unter ?tab|sub ?tab|unteransicht"
+_DE_SUBTAB = r"unter ?ta[bp]|sub ?ta[bp]|unteransicht"
+_DE_TAB = r"tab|tag|tepp|reiter|ansicht|seite"
+_DE_TARGET = (
+    r"(?:bitte )?(?:(?:den|die|das|der|dem) )?"
+    rf"(?:(?P<subtab>{_DE_SUBTAB}) |(?P<tab>{_DE_TAB}) )?"
+    r"(?P<name>.+?)"
+)
 _NAVIGATION = {
     "de": re.compile(
-        r"(?:bitte )?(?:zeig[et]?(?: mir| uns)?|oeffne|offne|"
-        r"(?:wechsle|wechsel|springe?|gehe?) (?:bitte )?(?:zu|zum|zur|auf|in)) "
-        r"(?:bitte )?(?:(?:den|die|das|der|dem) )?"
-        rf"(?:(?P<subtab>{_DE_SUBTAB}) |(?:tab|tepp|reiter|ansicht|seite) )?"
-        r"(?P<name>.+?)(?: bitte)?"
+        r"(?:bitte )?(?:(?P<show>zeig[et]?(?: mir| uns)?)|oeffne|offne|"
+        r"(?:wechsle|wechsel|springe?|gehe?) (?:bitte |jetzt )*(?:zu|zum|zur|auf|in)|"
+        r"schalt(?:e)? (?:bitte |jetzt )*(?:um )?(?:zu|zum|zur|auf)|"
+        r"(?:du sollst (?:bitte )?)?(?:die ansicht|den tab) "
+        r"(?:wechseln|umschalten) (?:zu|zum|zur|auf|in)) "
+        + _DE_TARGET + r"(?: um)?(?: bitte)?"
     ),
     "en": re.compile(
-        r"(?:please )?(?:show(?: me)?|open|switch to|go to|jump to) "
-        r"(?:the )?(?:(?P<subtab>sub ?tab) |(?:tab|view|page) )?"
+        r"(?:please )?(?:(?P<show>show(?: me)?)|open|switch to|go to|jump to) "
+        r"(?:the )?(?:(?P<subtab>sub ?tab) |(?P<tab>tab|view|page) )?"
         r"(?P<name>.+?)(?: please)?"
     ),
     "fr": re.compile(
-        r"(?:ouvre|affiche|montre(?: moi)?|passe a|va a) "
-        r"(?:(?:le|la|l|au) )?(?:(?P<subtab>sous onglet) |(?:onglet|vue|page) )?"
+        r"(?:ouvre|(?P<show>affiche|montre(?: moi)?)|passe a|va a) "
+        r"(?:(?:le|la|l|au) )?(?:(?P<subtab>sous onglet) |(?P<tab>onglet|vue|page) )?"
         r"(?P<name>.+?)(?: s il te plait)?"
     ),
 }
 _POSTFIX = re.compile(
-    r"(?:bitte )?(?:zu|zum|zur|auf|in) (?:(?:den|die|das|der|dem) )?"
-    rf"(?:(?P<subtab>{_DE_SUBTAB}) |(?:tab|tepp|reiter|ansicht|seite) )?"
-    r"(?P<name>.+?) (?:wechseln|springen|gehen)(?: bitte)?"
+    r"(?:bitte )?(?:zu|zum|zur|auf|in) " + _DE_TARGET
+    + r" (?:wechseln|springen|gehen|umschalten)(?: bitte)?"
 )
 _SUBTAB_CORRECTION = re.compile(
     rf"ich meinte (?:(?:den|die|das) )?(?P<subtab>{_DE_SUBTAB}) (?P<name>.+?)(?: bitte)?"
@@ -219,7 +225,8 @@ def resolve_tabs(
 
 
 async def async_handle_navigation(
-    manager: RustyManager, device: DeviceRecord, text: str, language: str
+    manager: RustyManager, device: DeviceRecord, text: str, language: str,
+    *, explicit_only: bool = False,
 ) -> tuple[str, bool] | None:
     """Perform a recognized dashboard operation or allow ordinary Assist handling."""
     if local_privacy_locked(device, "voice_assist"):
@@ -236,6 +243,8 @@ async def async_handle_navigation(
         config = manager.dashboard_config(device)
         postfix = r" reiter$" if lang == "de" else r" (?:tab|onglet)$"
         name = re.sub(postfix, "", match["name"])
+        groups = match.groupdict()
+        marked = bool(groups.get("tab") or groups["subtab"] or name != match["name"])
         active_tab = str(device.telemetry.get("active_tab", ""))
         candidates = resolve_tabs(
             config, name, subtab=bool(match["subtab"]), active_tab=active_tab
@@ -243,16 +252,18 @@ async def async_handle_navigation(
         # German transcripts can combine the navigation keyword with the tab name.
         if not candidates and lang == "de":
             if prefix := re.match(rf"(?P<subtab>{_DE_SUBTAB})(?=\w)|tab(?=\w)", name):
+                marked = True
                 candidates = resolve_tabs(
                     config, name[prefix.end():], subtab=bool(match["subtab"] or prefix["subtab"]),
                     active_tab=active_tab,
                 )
             elif suffix := re.search(rf"(?<=\w) *(?:(?P<subtab>{_DE_SUBTAB})|tab)$", name):
+                marked = True
                 candidates = resolve_tabs(
                     config, name[:suffix.start()], subtab=bool(match["subtab"] or suffix["subtab"]),
                     active_tab=active_tab,
                 )
-        if not candidates:
+        if not candidates or (explicit_only and groups.get("show") and not marked):
             return None
         if len(candidates) > 1:
             return ambiguous, True
