@@ -15,7 +15,7 @@ if TYPE_CHECKING:
     from .models import DeviceRecord
 
 _DE_SUBTAB = r"unter ?ta[bp]|sub ?ta[bp]|unteransicht"
-_DE_TAB = r"tab|tag|tepp|reiter|ansicht|seite"
+_DE_TAB = r"ta[bpg]|tepp|reiter|ansicht|seite"
 _DE_TARGET = (
     r"(?:bitte )?(?:(?:den|die|das|der|dem) )?"
     rf"(?:(?P<subtab>{_DE_SUBTAB}) |(?P<tab>{_DE_TAB}) )?"
@@ -24,8 +24,8 @@ _DE_TARGET = (
 _NAVIGATION = {
     "de": re.compile(
         r"(?:bitte )?(?:(?P<show>zeig[et]?(?: mir| uns)?)|oeffne|offne|"
-        r"(?:wechsle|wechsel|springe?|gehe?) (?:bitte |jetzt )*(?:zu|zum|zur|auf|in)|"
-        r"schalt(?:e)? (?:bitte |jetzt )*(?:um )?(?:zu|zum|zur|auf)|"
+        r"(?:wechsle|wechsel|spring[et]?|gehe?) (?:bitte |jetzt )*(?:zu|zum|zur|auf|in)|"
+        r"(?:ich )?schalt(?:e)? (?:bitte |jetzt )*(?:um )?(?:zu|zum|zur|auf)|"
         r"(?:du sollst (?:bitte )?)?(?:die ansicht|den tab) "
         r"(?:wechseln|umschalten) (?:zu|zum|zur|auf|in)) "
         + _DE_TARGET + r"(?: um)?(?: bitte)?"
@@ -108,7 +108,7 @@ _COMMON_NAMES = (
     ("home", "home overview", "home page"),
     ("accueil", "page d'accueil"),
     ("wetter", "wetterseite", "wetterübersicht"),
-    ("musik", "musikseite", "musikübersicht", "music assistant"),
+    ("musik", "musikkarte", "musikseite", "musikübersicht", "music assistant"),
     (
         "rückblick",
         "radar rückblick",
@@ -151,6 +151,7 @@ class TabTarget:
     """One selectable destination and its parent main tab."""
 
     tab_id: str
+    label: str
     names: set[str]
     parent_names: set[str]
     subtab_id: str = ""
@@ -161,7 +162,7 @@ class TabTarget:
         return f"{self.tab_id}/{self.subtab_id}" if self.subtab_id else self.tab_id
 
 
-def _subtabs(value: Any) -> list[tuple[str, set[str]]]:
+def _subtabs(value: Any) -> list[tuple[str, str, set[str]]]:
     if isinstance(value, list):
         return [target for child in value for target in _subtabs(child)]
     if not isinstance(value, dict):
@@ -179,22 +180,25 @@ def _subtabs(value: Any) -> list[tuple[str, set[str]]]:
         overrides = entry.get("attributes")
         attrs = defaults | (overrides if isinstance(overrides, dict) else {})
         if (card_id := card.get("id")) and isinstance(card_id, str):
-            targets.append((card_id, _names(attrs.get("label"), card.get("title"), card_id)))
+            label = attrs.get("label") or card.get("title") or card_id
+            targets.append((card_id, str(label), _names(attrs.get("label"), card.get("title"), card_id)))
         targets.extend(_subtabs(card))
     return targets
 
 
-def _targets(config: dict[str, Any]) -> list[TabTarget]:
+def tab_targets(config: dict[str, Any]) -> list[TabTarget]:
+    """Return the available titles and destination IDs of the compiled profile."""
     targets = []
     for index, tab in enumerate(config.get("tabs") or []):
         if not isinstance(tab, dict):
             continue
         tab_id = tab.get("id") or f"tab_{index}"
+        label = str(tab.get("title") or tab_id)
         names = _names(tab.get("title"), tab_id)
-        targets.append(TabTarget(tab_id, names, names))
+        targets.append(TabTarget(tab_id, label, names, names))
         targets.extend(
-            TabTarget(tab_id, names_subtab, names, subtab_id)
-            for subtab_id, names_subtab in _subtabs(tab.get("widgets"))
+            TabTarget(tab_id, f"{label} / {subtab_label}", names_subtab, names, subtab_id)
+            for subtab_id, subtab_label, names_subtab in _subtabs(tab.get("widgets"))
         )
     return targets
 
@@ -203,7 +207,7 @@ def resolve_tabs(
     config: dict[str, Any], name: str, *, subtab: bool, active_tab: str
 ) -> list[TabTarget]:
     """Resolve a spoken label, including a qualified or locally unique subtab."""
-    targets = _targets(config)
+    targets = tab_targets(config)
     wanted = _name(name)
     matches = [item for item in targets if wanted in item.names and (item.subtab_id or not subtab)]
     if not matches:
@@ -234,7 +238,7 @@ async def async_handle_navigation(
     lang = language.replace("_", "-").split("-", 1)[0].lower()
     if lang not in _NAVIGATION:
         return None
-    opened, enabled, disabled, ambiguous, failed, unconfigured = _SPEECH[lang]
+    ambiguous = _SPEECH[lang][3]
     text = _normalize(text)
     match = _NAVIGATION[lang].fullmatch(text)
     if not match and lang == "de":
@@ -267,33 +271,50 @@ async def async_handle_navigation(
             return None
         if len(candidates) > 1:
             return ambiguous, True
-        target = candidates[0]
-        if target.subtab_id:
-            if device.capabilities.get("platform", "android") != "android":
-                return _UNSUPPORTED[lang], True
-            version = device.telemetry.get("app_version") or device.capabilities.get(
-                "client_version"
-            )
-            if version and (parts := re.match(r"^(\d+)\.(\d+)\.(\d+)", str(version))):
-                if tuple(map(int, parts.groups())) < (0, 1, 37):
-                    return _UPDATE[lang], True
-        command, payload, speech = "set_active_tab", {"tab_id": target.command_id}, opened
-    else:
-        on, off = (re.fullmatch(pattern, text) for pattern in _SCREENSAVER[lang])
-        if not (on or off):
-            return None
-        config = manager.dashboard_config(device)
-        screensaver = (
-            (config.get("app") or {}).get("screensaver") or config.get("screensaver") or {}
-        )
-        if on and not screensaver.get("enabled"):
-            return unconfigured, True
-        command, payload, speech = (
-            "set_screensaver",
-            {"state": "on" if on else "off"},
-            enabled if on else disabled,
-        )
-    if not device.online or device.acknowledged_revision != device.config_revision:
+        return await async_open_tab(manager, device, candidates[0], lang)
+    on, off = (re.fullmatch(pattern, text) for pattern in _SCREENSAVER[lang])
+    if on or off:
+        return await async_set_screensaver(manager, device, bool(on), lang)
+    return None
+
+
+async def async_open_tab(
+    manager: RustyManager, device: DeviceRecord, target: TabTarget, lang: str
+) -> tuple[str, bool]:
+    """Open a resolved dashboard tab or subtab on the issuing tablet."""
+    if target.subtab_id:
+        if device.capabilities.get("platform", "android") != "android":
+            return _UNSUPPORTED[lang], True
+        version = device.telemetry.get("app_version") or device.capabilities.get("client_version")
+        if version and (parts := re.match(r"^(\d+)\.(\d+)\.(\d+)", str(version))):
+            if tuple(map(int, parts.groups())) < (0, 1, 37):
+                return _UPDATE[lang], True
+    return await _async_send_navigation(
+        manager, device, "set_active_tab", {"tab_id": target.command_id},
+        _SPEECH[lang][0], _SPEECH[lang][4],
+    )
+
+
+async def async_set_screensaver(
+    manager: RustyManager, device: DeviceRecord, enabled: bool, lang: str
+) -> tuple[str, bool]:
+    """Change the configured screensaver on the issuing tablet."""
+    config = manager.dashboard_config(device)
+    screensaver = (config.get("app") or {}).get("screensaver") or config.get("screensaver") or {}
+    if enabled and not screensaver.get("enabled"):
+        return _SPEECH[lang][5], True
+    return await _async_send_navigation(
+        manager, device, "set_screensaver", {"state": "on" if enabled else "off"},
+        _SPEECH[lang][1 if enabled else 2], _SPEECH[lang][4],
+    )
+
+
+async def _async_send_navigation(
+    manager: RustyManager, device: DeviceRecord, command: str, payload: dict[str, str],
+    speech: str, failed: str,
+) -> tuple[str, bool]:
+    if (local_privacy_locked(device, "voice_assist") or not device.online
+            or device.acknowledged_revision != device.config_revision):
         return failed, True
     try:
         result = await manager.async_send_command(device.device_id, command, payload, timeout=3)

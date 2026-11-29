@@ -11,6 +11,7 @@ from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import llm
 
 from .api import register_http_views
 from .const import (
@@ -23,6 +24,7 @@ from .const import (
     SERVICE_SET_ACTIVE_TAB,
     SERVICE_SET_SCREENSAVER,
 )
+from .llm_navigation import DashboardAPI
 from .manager import RustyManager
 from .models import RuntimeData
 from .websocket_api import register_websocket_commands
@@ -52,6 +54,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: RustyConfigEntry) -> boo
             config_panel_domain=DOMAIN,
         )
         _register_services(hass)
+        llm.async_register_api(hass, DashboardAPI(hass=hass, id=DOMAIN, name="RustyHAMA Dashboard"))
         domain_data["api_registered"] = True
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
