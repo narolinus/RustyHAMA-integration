@@ -111,10 +111,13 @@ test('phone editor preserves dial strings without an HA entity', async () => {
     customElements: {define: (_, ctor) => { prototype = ctor.prototype; }},
   });
   const view = Object.create(prototype);
+  assert.equal(view.phoneDefaults('phone_directory',{cell_height:88}).rowspan,4);
+  assert.match(view.widgetEditor({type:'phone_shortcut'},0,1), /Select the number on the phone/);
+  assert.match(view.widgetEditor({type:'phone_directory'},0,1), /352 dp/);
   const html = view.widgetEditor({type:'phone', number:'**601#'}, 0, 1);
   assert.match(html, /data-field="number"[^>]*value="\*\*601#"/);
   assert.doesNotMatch(html, /data-field="entity"/);
-  for (const type of ['phone_contacts','home_settings','system_settings']) {
+  for (const type of ['phone_contacts','phone_directory','phone_shortcut','home_settings','system_settings']) {
     assert.match(html, new RegExp('>'+type+'</option>'));
     assert.doesNotMatch(view.widgetEditor({type}, 0, 1), /data-field="(entity|number)"/);
   }
