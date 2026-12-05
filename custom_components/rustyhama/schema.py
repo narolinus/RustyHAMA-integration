@@ -18,6 +18,8 @@ def validate_dashboard(config: Any) -> list[str]:
     tabs = config.get("tabs")
     if not isinstance(tabs, list) or not tabs:
         raise DashboardValidationError("tabs must be a non-empty array")
+    if not isinstance(config.get("show_phone_tab", True), bool):
+        raise DashboardValidationError("show_phone_tab must be a boolean")
     identifiers: set[str] = set()
 
     def reject_secrets(value: Any, path: str = "dashboard") -> None:
@@ -51,6 +53,12 @@ def validate_dashboard(config: Any) -> list[str]:
             raise DashboardValidationError(f"tabs[{tab_index}].widgets must be an array")
         for widget_index, widget in enumerate(widgets):
             require_id(widget, f"tabs[{tab_index}].widgets[{widget_index}]")
+            if widget.get("type") == "phone":
+                number = widget.get("number", "")
+                if not isinstance(number, str) or len(number) > 256:
+                    raise DashboardValidationError(
+                        "phone.number must be a string of at most 256 characters"
+                    )
             if not isinstance(widget.get("type"), str):
                 raise DashboardValidationError(
                     f"tabs[{tab_index}].widgets[{widget_index}].type is required"
@@ -63,9 +71,7 @@ def validate_dashboard(config: Any) -> list[str]:
             raise DashboardValidationError("tab_order must be an array of tab ids")
         if len(tab_order) != len(set(tab_order)):
             raise DashboardValidationError("tab_order contains duplicate tab ids")
-        known_tabs = {
-            str(tab["id"]) for tab in tabs if isinstance(tab, dict) and tab.get("id")
-        }
+        known_tabs = {str(tab["id"]) for tab in tabs if isinstance(tab, dict) and tab.get("id")}
         unknown_tabs = set(tab_order) - known_tabs
         if unknown_tabs:
             raise DashboardValidationError(
