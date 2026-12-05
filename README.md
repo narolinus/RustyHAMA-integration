@@ -1,5 +1,7 @@
 # RustyHAMA Integration
 
+Download the installable `rustyhama.zip` from [Forgejo Releases](https://dev.spittank.org/daniel/RustyHAMA-Integration/releases). The GitHub mirror continues to serve HACS.
+
 ![RustyHAMA](custom_components/rustyhama/brand/logo.png)
 
 RustyHAMA is the Home Assistant 2026.7+ integration for paired Android wall

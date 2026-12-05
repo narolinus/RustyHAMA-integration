@@ -135,6 +135,27 @@ def test_compiler_includes_entities_used_by_runtime_discovery() -> None:
         }
     )
 
-    assert compiled.entity_ids == frozenset(
-        {"calendar.family", "media_player.kitchen"}
-    )
+    assert compiled.entity_ids == frozenset({"calendar.family", "media_player.kitchen"})
+
+
+def test_phone_actions_stay_local_and_preserve_dial_strings() -> None:
+    from custom_components.rustyhama.schema import validate_dashboard
+
+    widgets = [
+        {"id": "desk", "type": "phone", "number": "**601", "col": 1},
+        {"id": "external", "type": "phone", "number": "+49 30 123#"},
+        {"id": "empty", "type": "phone"},
+        {"id": "pick", "type": "phone_contacts"},
+        {"id": "home", "type": "home_settings"},
+        {"id": "settings", "type": "system_settings"},
+    ]
+    config = {
+        "schema_version": 1,
+        "show_phone_tab": False,
+        "tabs": [{"id": "calls", "widgets": widgets}],
+    }
+    assert validate_dashboard(config) == []
+    compiled = DashboardCompiler(FakeHass([])).compile(config)
+    assert compiled.config["tabs"][0]["widgets"] == widgets
+    assert compiled.config["show_phone_tab"] is False
+    assert not compiled.entity_ids

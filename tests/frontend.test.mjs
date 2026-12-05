@@ -102,3 +102,20 @@ test('preview loads the bundled Material Symbols font', () => {
   assert.match(panel, /MaterialSymbolsOutlined\.ttf/);
   assert.match(panel, /font-variation-settings/);
 });
+
+test('phone editor preserves dial strings without an HA entity', async () => {
+  const {runInNewContext} = await import('node:vm');
+  let prototype;
+  runInNewContext(panel, {
+    HTMLElement: class {},
+    customElements: {define: (_, ctor) => { prototype = ctor.prototype; }},
+  });
+  const view = Object.create(prototype);
+  const html = view.widgetEditor({type:'phone', number:'**601#'}, 0, 1);
+  assert.match(html, /data-field="number"[^>]*value="\*\*601#"/);
+  assert.doesNotMatch(html, /data-field="entity"/);
+  for (const type of ['phone_contacts','home_settings','system_settings']) {
+    assert.match(html, new RegExp('>'+type+'</option>'));
+    assert.doesNotMatch(view.widgetEditor({type}, 0, 1), /data-field="(entity|number)"/);
+  }
+});

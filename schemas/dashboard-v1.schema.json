@@ -7,6 +7,7 @@
   "properties": {
     "schema_version": {"const": 1},
     "theme": {"type": ["string", "object"]},
+    "show_phone_tab": {"type": "boolean", "default": true, "description": "Show the local Android Phone tab."},
     "tab_order": {
       "type": "array",
       "uniqueItems": true,
@@ -28,6 +29,8 @@
                 "id": {"type": "string", "minLength": 1},
                 "type": {"type": "string", "minLength": 1}
               },
+              "if": {"properties": {"type": {"const": "phone"}}},
+              "then": {"properties": {"number": {"type": "string", "maxLength": 256}}},
               "additionalProperties": true
             }
           }

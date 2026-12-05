@@ -1,4 +1,4 @@
-name: Mirror releases
+name: Publish Forgejo release and mirror to GitHub
 on:
   push:
     tags: ["v*"]
@@ -16,6 +16,15 @@ jobs:
           VERSION="${FORGEJO_REF_NAME#v}"
           export VERSION
           python3 -c 'import json,os; assert json.load(open("custom_components/rustyhama/manifest.json"))["version"] == os.environ["VERSION"]'
+      - name: Publish installable archive on Forgejo
+        env:
+          FORGEJO_TOKEN: ${{ forgejo.token }}
+        run: |
+          set -eu
+          python3 scripts/check_hacs.py
+          git archive --format=zip --output=rustyhama.zip HEAD:custom_components/rustyhama
+          python3 -m zipfile -t rustyhama.zip
+          python3 scripts/publish_forgejo.py rustyhama.zip
       - name: Mirror commit and tag to GitHub
         env:
           GH_MIRROR_TOKEN: ${{ secrets.GH_MIRROR_TOKEN }}
