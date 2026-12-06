@@ -148,6 +148,7 @@ def test_phone_actions_stay_local_and_preserve_dial_strings() -> None:
         {"id": "pick", "type": "phone_contacts"},
         {"id": "book", "type": "phone_directory", "rowspan": 4, "colspan": 2},
         {"id": "local_a", "type": "phone_shortcut", "row": 2, "col": 0},
+        {"id": "apps", "type": "app_shortcut", "row": 3, "col": 1},
         {"id": "local_b", "type": "phone_shortcut", "row": 2, "col": 1},
         {"id": "home", "type": "home_settings"},
         {"id": "settings", "type": "system_settings"},
