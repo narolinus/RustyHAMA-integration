@@ -27,7 +27,7 @@
               "type": "object", "required": ["id", "type"],
               "properties": {
                 "id": {"type": "string", "minLength": 1},
-                "type": {"type": "string", "minLength": 1, "description": "Android phone_directory shows local search. phone_shortcut uses the widget ID for a device-local assignment."}
+                "type": {"type": "string", "minLength": 1, "description": "Android phone_directory shows local search. phone_shortcut and app_shortcut use the widget ID for device-local assignments."}
               },
               "if": {"properties": {"type": {"const": "phone"}}},
               "then": {"properties": {"number": {"type": "string", "maxLength": 256}}},
