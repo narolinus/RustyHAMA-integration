@@ -269,6 +269,55 @@ def test_device_asset_proxy_is_narrow_and_device_authenticated() -> None:
     assert "_MAX_BYTES + 1" in asset
 
 
+async def test_device_asset_reads_short_chunks_and_enforces_limit(monkeypatch) -> None:
+    from unittest.mock import AsyncMock
+
+    from aiohttp import web
+
+    monkeypatch.setattr(DeviceAssetView, "_MAX_BYTES", 8)
+    stream = AsyncMock()
+    stream.read.side_effect = [b"abc", b"d", b"efgh", b""]
+    assert await DeviceAssetView._read_asset(stream) == b"abcdefgh"
+    stream.read.assert_awaited_with(1)
+
+    stream.read.side_effect = [b"abcd", b"efgh", b"i"]
+    with pytest.raises(web.HTTPRequestEntityTooLarge):
+        await DeviceAssetView._read_asset(stream)
+
+
+async def test_bare_camera_picture_requires_paired_device_and_entity_scope(monkeypatch) -> None:
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, Mock
+
+    from aiohttp import web
+
+    from custom_components.rustyhama import api
+
+    manager = Mock()
+    manager.allowed_entities.return_value = {"camera.map"}
+    monkeypatch.setattr(api, "_manager", lambda _: manager)
+    image = AsyncMock(return_value=("image/png", b"map"))
+    monkeypatch.setattr(api, "_camera_picture", image)
+    request = SimpleNamespace(
+        secure=True,
+        headers={"Authorization": "RustyHAMA demo.fixture"},
+        query={"path": "/api/camera_proxy/camera.other"},
+    )
+    view = DeviceAssetView()
+    with pytest.raises(web.HTTPForbidden):
+        await view.get(request)
+    request.query["path"] = "/api/camera_proxy/camera.map"
+    manager.authenticate.return_value = None
+    with pytest.raises(web.HTTPUnauthorized):
+        await view.get(request)
+    image.assert_not_awaited()
+    manager.authenticate.return_value = object()
+    response = await view.get(request)
+    image.assert_awaited_once_with(manager.hass, "camera.map")
+    assert response.body == b"map"
+    assert response.content_type == "image/png"
+
+
 def test_dashboard_asset_path_matching_is_exact() -> None:
     config = {"tabs": [{"widgets": [{"image_url": "/local/family/photo.jpg"}]}]}
     assert _configuration_references_path(

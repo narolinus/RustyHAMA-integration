@@ -11,9 +11,10 @@ from typing import Any, ClassVar
 from urllib.parse import urlsplit
 
 import voluptuous as vol
-from aiohttp import WSMsgType, web
+from aiohttp import StreamReader, WSMsgType, web
 from homeassistant.components.http import HomeAssistantView
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .const import (
@@ -197,6 +198,14 @@ class DeviceStreamView(HomeAssistantView):
         return websocket
 
 
+async def _camera_picture(hass: HomeAssistant, entity_id: str) -> tuple[str, bytes]:
+    # The optional camera platform loads its native image libraries on setup.
+    from homeassistant.components.camera import async_get_image
+
+    image = await async_get_image(hass, entity_id)
+    return image.content_type, image.content
+
+
 class DeviceAssetView(HomeAssistantView):
     """Proxy signed HA dashboard assets for paired native clients.
 
@@ -215,6 +224,19 @@ class DeviceAssetView(HomeAssistantView):
         "/api/image_proxy/",
     )
     _SAFE_PREFIXES = ("/media/", "/local/")
+
+    @classmethod
+    async def _read_asset(cls, stream: StreamReader) -> bytes:
+        # read(n) may return as soon as one network packet is available.
+        # Keep the limit even for chunked responses without Content-Length.
+        body = bytearray()
+        while chunk := await stream.read(min(65536, cls._MAX_BYTES + 1 - len(body))):
+            body.extend(chunk)
+            if len(body) > cls._MAX_BYTES:
+                raise web.HTTPRequestEntityTooLarge(
+                    max_size=cls._MAX_BYTES, actual_size=len(body)
+                )
+        return bytes(body)
 
     async def get(self, request: web.Request) -> web.StreamResponse:
         if not request.secure:
@@ -244,16 +266,37 @@ class DeviceAssetView(HomeAssistantView):
         if not allowed:
             raise web.HTTPForbidden(text="asset_not_allowed")
 
+        # A bare entity path has no HA picture token. Resolve only the exact
+        # camera already authorized above, using the paired device scope.
+        camera_id = parsed.path.removeprefix("/api/camera_proxy/")
+        if (
+            parsed.path == f"/api/camera_proxy/{camera_id}"
+            and camera_id.startswith("camera.")
+            and "/" not in camera_id
+            and not parsed.query
+        ):
+            try:
+                mime, picture = await _camera_picture(manager.hass, camera_id)
+            except (HomeAssistantError, TimeoutError, KeyError) as err:
+                raise web.HTTPBadGateway(text="camera image unavailable") from err
+            if len(picture) > self._MAX_BYTES:
+                raise web.HTTPRequestEntityTooLarge(
+                    max_size=self._MAX_BYTES, actual_size=len(picture)
+                )
+            if not mime.startswith("image/"):
+                raise web.HTTPUnsupportedMediaType(text="camera did not return an image")
+            return web.Response(
+                body=picture,
+                content_type=mime,
+                headers={"Cache-Control": "no-store"},
+            )
+
         upstream = str(request.url.origin()) + raw_path
         session = async_get_clientsession(manager.hass)
         async with session.get(
             upstream, headers={"Accept": "image/*,audio/*,video/*"}
         ) as response:
-            content = await response.content.read(self._MAX_BYTES + 1)
-            if len(content) > self._MAX_BYTES:
-                raise web.HTTPRequestEntityTooLarge(
-                    max_size=self._MAX_BYTES, actual_size=len(content)
-                )
+            content = await self._read_asset(response.content)
             content_type = response.content_type or "application/octet-stream"
             if response.status < 400 and not content_type.startswith(
                 ("image/", "audio/", "video/")
